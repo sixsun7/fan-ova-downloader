@@ -2,6 +2,17 @@
 
 var DEFAULT_FOLDER = 'Fanova';
 
+// chrome://extensions Errors records console.warn and console.error. The
+// service worker has no page console; this still avoids that panel.
+function reportIssue(message, err) {
+  var text = 'WARN ' + String(message || '');
+  if (err != null && err !== '') {
+    var detail = typeof err === 'string' ? err : (err.stack || err.message || String(err));
+    text += '\n' + detail;
+  }
+  console.log(text);
+}
+
 // Same rules as the content-script clean(): drop byte-range params only.
 // Rebuilding with URL.toString() re-encodes ik-s and the signed path.
 function cleanMediaUrl(src) {
@@ -29,17 +40,18 @@ function getExtension(url, isVideo) {
     const m = new URL(url).pathname.match(/\.([a-z0-9]{3,4})$/i);
     if (m) return '.' + m[1].toLowerCase();
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to parse extension', err);
+    reportIssue('[Fanova Downloader] failed to parse extension', err);
   }
   return isVideo ? '.mp4' : '.jpg';
 }
 
 function getCreator(tabUrl) {
+  if (!tabUrl || typeof tabUrl !== 'string') return 'fanova';
   try {
-    const m = new URL(tabUrl || '').pathname.match(/^\/(?:me\/|creators\/)?([^\/\?#]+)/);
+    const m = new URL(tabUrl).pathname.match(/^\/(?:me\/|creators\/)?([^\/\?#]+)/);
     if (m && m[1]) return m[1].replace(/[^a-z0-9_-]/gi, '_').slice(0, 40);
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to parse creator', err);
+    reportIssue('[Fanova Downloader] failed to parse creator', err);
   }
   return 'fanova';
 }
@@ -71,7 +83,7 @@ async function getDownloadFolder() {
       return folder || DEFAULT_FOLDER;
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to read custom folder', err);
+    reportIssue('[Fanova Downloader] failed to read custom folder', err);
   }
   return DEFAULT_FOLDER;
 }
@@ -88,7 +100,7 @@ function getAssetTimestampMs(url) {
     if (ms < 1577836800000 || ms > 1893456000000) return null;
     return ms;
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to parse asset timestamp', err);
+    reportIssue('[Fanova Downloader] failed to parse asset timestamp', err);
     return null;
   }
 }
@@ -99,7 +111,7 @@ function formatFilenameTimestamp(ms) {
     if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     return d.toISOString().slice(0, 19).replace(/[:T]/g, '-');
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to format timestamp', err);
+    reportIssue('[Fanova Downloader] failed to format timestamp', err);
     return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   }
 }
@@ -109,7 +121,7 @@ function getAssetId(url) {
     const u = new URL(url);
     return u.pathname.split('/').pop().split('.')[0].slice(0, 12) || '';
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to parse asset id', err);
+    reportIssue('[Fanova Downloader] failed to parse asset id', err);
     return '';
   }
 }

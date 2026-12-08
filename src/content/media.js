@@ -24,7 +24,7 @@ Fanova.extractUrl = async function (media) {
     }
     if (best) return best;
     const thumbId = Fanova.extractImageKitId(media);
-    console.warn('[Fanova Downloader] no video URL for thumbId', thumbId, 'captured:', [...Fanova.apiUrls].slice(-10));
+    Fanova.report('[Fanova Downloader] no video URL for thumbId', thumbId, 'captured:', [...Fanova.apiUrls].slice(-10));
     Fanova.notify('Video is not loaded yet. Click play, then download again.', true);
     return null;
   }
@@ -51,7 +51,7 @@ Fanova.findVideoUrlFromPerformanceForId = function (id) {
       if (n.includes(id) && (n.includes('.mp4') || n.includes('.m3u8') || n.includes('video')) && !n.includes('bytestart=')) return Fanova.clean(n);
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] performance lookup failed', err);
+    Fanova.report('[Fanova Downloader] performance lookup failed', err);
   }
   return null;
 }
@@ -100,7 +100,7 @@ Fanova.tryLazyLoadVideo = async function (media, thumbId) {
     }
     return thumbId ? Fanova.findVideoUrlFromPerformanceForId(thumbId) : null;
   } catch (err) {
-    console.warn('[Fanova Downloader] lazy load error', err);
+    Fanova.report('[Fanova Downloader] lazy load error', err);
     return null;
   }
 }
@@ -131,7 +131,7 @@ Fanova.extractImageKitId = function (media) {
     const src = media.currentSrc || media.src || media.getAttribute('src') || media.poster || '';
     return Fanova.fileStem(src);
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to extract ImageKit id', err);
+    Fanova.report('[Fanova Downloader] failed to extract ImageKit id', err);
   }
   return null;
 }
@@ -184,7 +184,7 @@ Fanova.bestVideoUrl = function (video) {
 
 Fanova.getUrlWidth = function (url) {
   try {
-    const u = new URL(url);
+    const u = new URL(url, location.href);
     const w = u.searchParams.get('w') || u.searchParams.get('width');
     if (w) {
       const n = parseInt(w, 10);
@@ -194,7 +194,7 @@ Fanova.getUrlWidth = function (url) {
     if (m) return parseInt(m[1], 10);
     return 0;
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to read url width', err);
+    Fanova.report('[Fanova Downloader] failed to read url width', err);
     return 0;
   }
 }
@@ -226,7 +226,7 @@ Fanova.pathHandle = function () {
   try {
     handle = decodeURIComponent(handle);
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to decode creator handle', err);
+    Fanova.report('[Fanova Downloader] failed to decode creator handle', err);
   }
   if (Fanova.RESERVED_PATHS.includes(handle.toLowerCase())) return null;
   return handle;
@@ -255,13 +255,13 @@ Fanova.getAssetTimestampMs = function (url) {
     if (ms < 1577836800000 || ms > 1893456000000) return null;
     return ms;
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to parse asset timestamp', err);
+    Fanova.report('[Fanova Downloader] failed to parse asset timestamp', err);
     return null;
   }
 }
 
 Fanova.mediaStem = function (url) {
-  if (!url || typeof url !== 'string') return null;
+  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
   try {
     const u = new URL(url);
     const seg = u.pathname.split('/').pop() || '';
@@ -269,7 +269,7 @@ Fanova.mediaStem = function (url) {
     if (base.length < 6) return null;
     return base.toLowerCase();
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to read media stem', err);
+    Fanova.report('[Fanova Downloader] failed to read media stem', err);
     return null;
   }
 }
@@ -286,7 +286,7 @@ Fanova.formatFilenameTimestamp = function (ms) {
     if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     return d.toISOString().slice(0, 19).replace(/[:T]/g, '-');
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to format timestamp', err);
+    Fanova.report('[Fanova Downloader] failed to format timestamp', err);
     return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   }
 }
@@ -301,7 +301,7 @@ Fanova.getMediaFallbackUrl = function (media) {
     const src = media.currentSrc || media.src || media.dataset.src || media.getAttribute('data-src');
     return src || null;
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to read fallback URL', err);
+    Fanova.report('[Fanova Downloader] failed to read fallback URL', err);
     return null;
   }
 }
@@ -353,7 +353,7 @@ Fanova.downloadMedia = async function (media) {
     if (!url) {
       if (isVideoThumb) {
         Fanova.notify('Could not extract the VIDEO. Click play and try again.', true);
-        console.warn('[Fanova Downloader] video extract failed. apiUrls:', [...Fanova.apiUrls]);
+        Fanova.report('[Fanova Downloader] video extract failed. apiUrls:', [...Fanova.apiUrls]);
       } else {
         Fanova.notify('Could not extract the original URL', true);
       }
@@ -373,11 +373,11 @@ Fanova.downloadMedia = async function (media) {
         Fanova.notify(Fanova.RELOAD_TAB_MSG, true);
         return;
       }
-      console.warn('[Fanova Downloader] failed to read custom folder', err);
+      Fanova.report('[Fanova Downloader] failed to read custom folder', err);
     }
     let filename = Fanova.buildFilename(url, isVideo, Fanova.getMediaFallbackUrl(media));
-    if (folder !== Fanova.DEFAULT_FOLDER) {
-      filename = filename.replace(new RegExp('^' + Fanova.DEFAULT_FOLDER + '/'), folder + '/');
+    if (folder !== Fanova.DEFAULT_FOLDER && filename.startsWith(Fanova.DEFAULT_FOLDER + '/')) {
+      filename = folder + filename.slice(Fanova.DEFAULT_FOLDER.length);
     }
     chrome.runtime.sendMessage({ type: 'DOWNLOAD_MEDIA', url, filename }, (resp) => {
       if (chrome.runtime.lastError) {
@@ -393,7 +393,7 @@ Fanova.downloadMedia = async function (media) {
       Fanova.notify(Fanova.RELOAD_TAB_MSG, true);
       return;
     }
-    console.error('[Fanova Downloader] download failed', err);
+    Fanova.reportError('[Fanova Downloader] download failed', err);
     Fanova.notify('Download failed', true);
   } finally {
     Fanova.setLoading(false);
@@ -414,7 +414,7 @@ Fanova.openMedia = function (media) {
       Fanova.resetOpen();
       return;
     }
-    chrome.runtime.sendMessage({ type: 'OPEN_ORIGINAL', url }, () => {
+    chrome.runtime.sendMessage({ type: 'OPEN_ORIGINAL', url }, (resp) => {
       const lastError = chrome.runtime.lastError;
       if (lastError) {
         const message = lastError.message || '';
@@ -423,6 +423,11 @@ Fanova.openMedia = function (media) {
         } else {
           Fanova.notify('Error: ' + message, true);
         }
+        Fanova.resetOpen();
+        return;
+      }
+      if (resp && resp.success === false) {
+        Fanova.notify(resp.error || 'Could not open the original', true);
         Fanova.resetOpen();
         return;
       }
@@ -436,7 +441,7 @@ Fanova.openMedia = function (media) {
       Fanova.resetOpen();
       return;
     }
-    console.error('[Fanova Downloader] open failed', err);
+    Fanova.reportError('[Fanova Downloader] open failed', err);
     Fanova.notify('Failed to extract URL', true);
     Fanova.resetOpen();
   });

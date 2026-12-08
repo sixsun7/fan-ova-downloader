@@ -3,6 +3,8 @@
 // Exact post and comment dates.
 
 Fanova.formatBadgeTimestamp = function (ms) {
+  // new Date(null) is the epoch, so a missing stamp would render 1970.
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
   try {
     const d = new Date(ms);
     if (Number.isNaN(d.getTime())) return '';
@@ -10,7 +12,7 @@ Fanova.formatBadgeTimestamp = function (ms) {
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
       ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to format badge date', err);
+    Fanova.report('[Fanova Downloader] failed to format badge date', err);
     return '';
   }
 }
@@ -29,7 +31,7 @@ Fanova.startDateBadges = function () {
     obs.observe(document.documentElement, { childList: true, subtree: true });
     setTimeout(() => Fanova.scheduleBadgeRefresh(), 2500);
   } catch (err) {
-    console.warn('[Fanova Downloader] date badges failed to start', err);
+    Fanova.report('[Fanova Downloader] date badges failed to start', err);
   }
 }
 
@@ -211,11 +213,11 @@ Fanova.findCommentRows = function () {
         pushRow(container, nameItem.t, body, nameItem.el);
       }
     } catch (err) {
-      console.warn('[Fanova Downloader] comment text scan failed', err);
+      Fanova.report('[Fanova Downloader] comment text scan failed', err);
     }
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] comment scan failed', err);
+    Fanova.report('[Fanova Downloader] comment scan failed', err);
   }
   return found;
 }
@@ -418,7 +420,7 @@ Fanova.enhancePostDates = function () {
       Fanova.addPostInfoBadge(el, found);
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] post date enhance failed', err);
+    Fanova.report('[Fanova Downloader] post date enhance failed', err);
   }
 }
 
@@ -457,7 +459,7 @@ Fanova.logCommentDiag = function () {
       console.log('[Fanova Downloader] rows detected but no comment API captured: reload with the extension active, then open comments');
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] comment diag failed', err);
+    Fanova.report('[Fanova Downloader] comment diag failed', err);
   }
 }
 
@@ -480,7 +482,7 @@ Fanova.enhanceCommentDates = function () {
       }
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] comment date enhance failed', err);
+    Fanova.report('[Fanova Downloader] comment date enhance failed', err);
   }
 }
 
@@ -500,6 +502,6 @@ Fanova.refreshDateBadges = function () {
     }
     Fanova.enhanceCommentDates();
   } catch (err) {
-    console.warn('[Fanova Downloader] badge refresh failed', err);
+    Fanova.report('[Fanova Downloader] badge refresh failed', err);
   }
 }

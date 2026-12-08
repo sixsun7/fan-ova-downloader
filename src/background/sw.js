@@ -14,6 +14,39 @@ function startSilentDownload(url, filename, callback) {
   });
 }
 
+// data: downloads fail once the URL is roughly 2MB. Link lists of long
+// signed URLs cross that. Smaller lists stay data: so they survive the
+// service worker being stopped. Larger ones use a blob held for a minute.
+function startTextDownload(content, filename, callback) {
+  if (content.length <= 900000) {
+    const dataUrl = 'data:text/plain;charset=utf-8,' + encodeURIComponent(content);
+    startSilentDownload(dataUrl, filename, callback);
+    return;
+  }
+  let blobUrl = null;
+  try {
+    blobUrl = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  } catch (err) {
+    reportIssue('[Fanova Downloader] text blob failed', err);
+    const dataUrl = 'data:text/plain;charset=utf-8,' + encodeURIComponent(content);
+    startSilentDownload(dataUrl, filename, callback);
+    return;
+  }
+  const safeName = sanitizeDownloadPath(filename);
+  chrome.downloads.download({
+    url: blobUrl,
+    filename: safeName,
+    saveAs: false,
+    conflictAction: 'uniquify'
+  }, (downloadId) => {
+    const lastError = chrome.runtime.lastError;
+    setTimeout(() => {
+      try { URL.revokeObjectURL(blobUrl); } catch { /* already revoked */ }
+    }, 60000);
+    if (typeof callback === 'function') callback(downloadId, lastError);
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'OPEN_ORIGINAL' && message.url) {
     const url = cleanMediaUrl(message.url);
@@ -21,8 +54,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ success: false, error: 'invalid url' });
       return true;
     }
-    chrome.tabs.create({ url, active: true });
-    sendResponse({ success: true });
+    chrome.tabs.create({ url, active: true }, () => {
+      const lastError = chrome.runtime.lastError;
+      try {
+        if (lastError) sendResponse({ success: false, error: lastError.message });
+        else sendResponse({ success: true });
+      } catch (err) {
+        // The tab navigated away before this callback. Nothing left to tell.
+        reportIssue('[Fanova Downloader] open tab response failed', err);
+      }
+    });
     return true;
   }
   if (message.type === 'DOWNLOAD_MEDIA' && message.url) {
@@ -45,8 +86,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.type === 'DOWNLOAD_LIST' && typeof message.content === 'string') {
     const filename = message.filename || `${DEFAULT_FOLDER}/links.txt`;
-    const dataUrl = 'data:text/plain;charset=utf-8,' + encodeURIComponent(message.content);
-    startSilentDownload(dataUrl, filename, (downloadId, lastError) => {
+    startTextDownload(message.content, filename, (downloadId, lastError) => {
       if (lastError) {
         sendResponse({ success: false, error: lastError.message });
       } else if (downloadId === undefined) {
@@ -59,18 +99,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'fanova-dl-open',
-    title: 'Open original (Fanova)',
-    contexts: ['image', 'video'],
-    targetUrlPatterns: ['*://*.fanova.com/*', '*://*.fbcdn.net/*', '*://*.cdninstagram.com/*']
+function createContextMenu(props) {
+  chrome.contextMenus.create(props, () => {
+    const lastError = chrome.runtime.lastError;
+    if (lastError) reportIssue('[Fanova Downloader] context menu create failed', lastError.message);
   });
-  chrome.contextMenus.create({
-    id: 'fanova-dl-download',
-    title: 'Download original → Fanova folder',
-    contexts: ['image', 'video'],
-    targetUrlPatterns: ['*://*.fanova.com/*', '*://*.fbcdn.net/*', '*://*.cdninstagram.com/*']
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  // Menus survive an update. Creating the same id again rejects, and without
+  // a callback that rejection shows up in the extension errors page.
+  chrome.contextMenus.removeAll(() => {
+    if (chrome.runtime.lastError) reportIssue('[Fanova Downloader] context menu reset failed', chrome.runtime.lastError.message);
+    createContextMenu({
+      id: 'fanova-dl-open',
+      title: 'Open original (Fanova)',
+      contexts: ['image', 'video'],
+      targetUrlPatterns: ['*://*.fanova.com/*', '*://*.fbcdn.net/*', '*://*.cdninstagram.com/*']
+    });
+    createContextMenu({
+      id: 'fanova-dl-download',
+      title: 'Download original → Fanova folder',
+      contexts: ['image', 'video'],
+      targetUrlPatterns: ['*://*.fanova.com/*', '*://*.fbcdn.net/*', '*://*.cdninstagram.com/*']
+    });
   });
   console.log('[Fanova Downloader] installed');
 });
@@ -105,7 +157,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!cleaned) return;
 
   if (info.menuItemId === 'fanova-dl-open') {
-    chrome.tabs.create({ url: cleaned, active: true });
+    chrome.tabs.create({ url: cleaned, active: true }, () => {
+      if (chrome.runtime.lastError) reportIssue('[Fanova Downloader] failed to open tab', chrome.runtime.lastError.message);
+    });
     return;
   }
 

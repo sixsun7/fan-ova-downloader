@@ -25,9 +25,15 @@ Fanova.setCollectHidden = function (hidden) {
   Fanova.collectHidden = !!hidden;
   Fanova.applyCollectVisibility();
   try {
-    chrome.storage.sync.set({ hideCollectPanel: Fanova.collectHidden });
+    // A callback keeps this off the promise path. Without one, a quota or
+    // invalidated-context failure is an unhandled rejection in the errors panel.
+    chrome.storage.sync.set({ hideCollectPanel: Fanova.collectHidden }, () => {
+      const lastError = chrome.runtime.lastError;
+      if (!lastError || !Fanova.contextAlive()) return;
+      Fanova.report('[Fanova Downloader] failed to save panel visibility', lastError.message);
+    });
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to save panel visibility', err);
+    Fanova.report('[Fanova Downloader] failed to save panel visibility', err);
   }
 }
 
@@ -47,7 +53,7 @@ Fanova.loadCollectVisibility = function () {
       Fanova.applyCollectVisibility();
     });
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to load panel visibility', err);
+    Fanova.report('[Fanova Downloader] failed to load panel visibility', err);
   }
 }
 
@@ -59,7 +65,7 @@ Fanova.listenCollectVisibilityChanges = function () {
       Fanova.applyCollectVisibility();
     });
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to watch panel visibility', err);
+    Fanova.report('[Fanova Downloader] failed to watch panel visibility', err);
   }
 }
 
@@ -188,11 +194,11 @@ Fanova.downloadUrlDirect = async function (url) {
     if (st.customFolder) folder = st.customFolder.replace(/\/+$/, '');
   } catch (err) {
     if (!Fanova.contextAlive()) return { ok: false, error: Fanova.RELOAD_TAB_MSG };
-    console.warn('[Fanova Downloader] failed to read custom folder', err);
+    Fanova.report('[Fanova Downloader] failed to read custom folder', err);
   }
   let filename = Fanova.buildFilename(url, isVideo);
-  if (folder !== Fanova.DEFAULT_FOLDER) {
-    filename = filename.replace(new RegExp('^' + Fanova.DEFAULT_FOLDER + '/'), folder + '/');
+  if (folder !== Fanova.DEFAULT_FOLDER && filename.startsWith(Fanova.DEFAULT_FOLDER + '/')) {
+    filename = folder + filename.slice(Fanova.DEFAULT_FOLDER.length);
   }
   return new Promise((resolve) => {
     chrome.runtime.sendMessage({ type: 'DOWNLOAD_MEDIA', url, filename }, (resp) => {
@@ -224,7 +230,7 @@ Fanova.loadMorePosts = async function () {
     const fromUrl = parseInt(new URL(Fanova.lastFeed.requestUrl, location.href).searchParams.get('pageSize') || '', 10);
     if (!first.pageSize && fromUrl) pageSize = fromUrl;
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to read pageSize', err);
+    Fanova.report('[Fanova Downloader] failed to read pageSize', err);
   }
   let total = first.total;
   const seen = new Set();
@@ -242,7 +248,7 @@ Fanova.loadMorePosts = async function () {
       if (!u.searchParams.get('pageSize')) u.searchParams.set('pageSize', String(pageSize));
       pageUrl = u.toString();
     } catch (err) {
-      console.warn('[Fanova Downloader] failed to build feed page url', err);
+      Fanova.report('[Fanova Downloader] failed to build feed page url', err);
       break;
     }
     if (seen.has(pageUrl)) break;
@@ -318,7 +324,7 @@ Fanova.startCollectLibrary = async function () {
     await Fanova.sleep(Fanova.COLLECT_DELAY_MS);
     const listResult = await Fanova.saveLibraryListFile(txt, creator);
     if (!listResult.ok) {
-      console.warn('[Fanova Downloader] link list save failed', listResult.error);
+      Fanova.report('[Fanova Downloader] link list save failed', listResult.error);
     }
 
     Fanova.setCollectStatus('Starting downloads: ' + files.length + ' files (3s pause)');
@@ -344,7 +350,7 @@ Fanova.startCollectLibrary = async function () {
       Fanova.notify('Library collect finished: ' + ok + ' saved' + listNote, failed > 0 || !listResult.ok);
     }
   } catch (err) {
-    console.error('[Fanova Downloader] collect failed', err);
+    Fanova.reportError('[Fanova Downloader] collect failed', err);
     Fanova.setCollectStatus('Collect failed');
     Fanova.notify('Library collect failed', true);
   } finally {

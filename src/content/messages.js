@@ -107,7 +107,7 @@ Fanova.listenExtensionMessages = function () {
         const url = Fanova.resolveOfficialFromSrc(message.srcUrl);
         sendResponse({ url: url || null, isVideo: !!(url && Fanova.isVideoUrl(url)) });
       } catch (err) {
-        console.warn('[Fanova Downloader] resolve src failed', err);
+        Fanova.report('[Fanova Downloader] resolve src failed', err);
         sendResponse({ url: null });
       }
     }
@@ -122,7 +122,7 @@ Fanova.extractIdFromUrl = function (url) {
     const seg = u.pathname.split('/').pop();
     if (seg) return seg.split('.')[0].slice(0, 20);
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to extract id from URL', err);
+    Fanova.report('[Fanova Downloader] failed to extract id from URL', err);
   }
   return null;
 }

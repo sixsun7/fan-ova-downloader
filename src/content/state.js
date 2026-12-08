@@ -58,3 +58,25 @@ Fanova.contextAlive = function () {
 };
 
 Fanova.RELOAD_TAB_MSG = 'Extension was reloaded. Refresh this Fanova tab.';
+
+// chrome://extensions Errors records console.warn and console.error. These
+// helpers log one string through console.log so a failure stays in the page
+// console and does not open an entry on that panel.
+Fanova._log = function (level, args) {
+  var text = level + ' ' + String(args[0] || '');
+  for (var i = 1; i < args.length; i++) {
+    var item = args[i];
+    if (item == null || item === '') continue;
+    if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
+      text += '\n' + item;
+    } else if (typeof item.stack === 'string' || typeof item.message === 'string') {
+      text += '\n' + (item.stack || item.message);
+    } else {
+      try { text += '\n' + JSON.stringify(item); }
+      catch (err) { text += '\n' + String(item); }
+    }
+  }
+  console.log(text);
+};
+Fanova.report = function () { Fanova._log('WARN', arguments); };
+Fanova.reportError = function () { Fanova._log('ERROR', arguments); };

@@ -5,10 +5,13 @@
 const reportedStems = new Set();
 
 Fanova.pageCreatorUuid = function () {
+  const el = document.getElementById('fanova-profile-preview');
+  if (!el) return null;
+  const text = (el.textContent || '').trim();
+  // The node is often absent or not a JSON blob. That is not a parse error.
+  if (!text || text.charAt(0) !== '{') return null;
   try {
-    const el = document.getElementById('fanova-profile-preview');
-    if (!el) return null;
-    const data = JSON.parse(el.textContent || '{}');
+    const data = JSON.parse(text);
     const re = /\/users\/([a-f0-9-]{36})\//i;
     for (const cand of [data.avatarUrl, data.bannerUrl]) {
       if (typeof cand !== 'string') continue;
@@ -16,7 +19,7 @@ Fanova.pageCreatorUuid = function () {
       if (m) return m[1].toLowerCase();
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to read profile preview uuid', err);
+    Fanova.report('[Fanova Downloader] failed to read profile preview uuid', err);
   }
   return null;
 }
@@ -60,6 +63,7 @@ Fanova.dominantUserId = function () {
 }
 
 Fanova.stemKey = function (url) {
+  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
   try {
     const u = new URL(url);
     const path = u.pathname.replace(/\/tr:[^/]+/gi, '');
@@ -69,7 +73,7 @@ Fanova.stemKey = function (url) {
     const parent = path.slice(0, Math.max(0, path.length - file.length)).toLowerCase();
     return parent + stem;
   } catch (err) {
-    console.warn('[Fanova Downloader] failed to read stem key', err);
+    Fanova.report('[Fanova Downloader] failed to read stem key', err);
     return null;
   }
 }
@@ -98,6 +102,21 @@ Fanova.isLibraryCandidate = function (url, userId) {
   if (url.includes('bytestart=')) return false;
   if (/\.(m3u8|mpd|ts|m4s)(\?|#|$)/i.test(url)) return false;
   if (/\/(icon|logo|emoji|badge)(\/|$)/i.test(url)) return false;
+  // Capture stores every fanova/supabase request next to real files. PostgREST,
+  // Functions, and fanova.com pages are not downloads. Storage objects and
+  // URLs with a media extension stay, including vault files.
+  let parsedUrl = null;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return false;
+  }
+  const route = (parsedUrl.pathname + parsedUrl.search).toLowerCase();
+  if (/\/(rest|auth)\/v1\//.test(route) || route.includes('/functions/v1/') || route.includes('/graphql')) return false;
+  const host = parsedUrl.hostname;
+  const site = host === 'fanova.com' || host.endsWith('.fanova.com')
+    || host === 'fanova.io' || host.endsWith('.fanova.io');
+  if (site && !/\.(mp4|m4v|mov|webm|jpg|jpeg|png|webp|gif|avif)$/i.test(parsedUrl.pathname)) return false;
   // Vault paths carry no creator uuid, so an unattributed vault URL cannot
   // be tied to this profile. Vault files enter the library only through
   // their owning post (see push fromPost below), never via raw captures.
@@ -120,7 +139,7 @@ Fanova.isCreatorProfileFeed = function (url) {
     if (!handle || !creator || creator === 'fanova') return false;
     return handle === creator;
   } catch (err) {
-    console.warn('[Fanova Downloader] profile feed check failed', err);
+    Fanova.report('[Fanova Downloader] profile feed check failed', err);
     return false;
   }
 }
@@ -332,7 +351,7 @@ Fanova.resolveVideoFromSrc = function (srcUrl) {
       if (stem && keys.has(stem)) candidates.push(name);
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] performance video lookup failed', err);
+    Fanova.report('[Fanova Downloader] performance video lookup failed', err);
   }
   return Fanova.bestUrl(candidates);
 }
@@ -515,11 +534,11 @@ Fanova.saveLibraryListFile = async function (txt, creator) {
     if (st.customFolder) folder = st.customFolder.replace(/\/+$/, '');
   } catch (err) {
     if (!Fanova.contextAlive()) return { ok: false, error: Fanova.RELOAD_TAB_MSG };
-    console.warn('[Fanova Downloader] failed to read custom folder', err);
+    Fanova.report('[Fanova Downloader] failed to read custom folder', err);
   }
   let filename = Fanova.getLibraryListFilename(creator);
-  if (folder !== Fanova.DEFAULT_FOLDER) {
-    filename = filename.replace(new RegExp('^' + Fanova.DEFAULT_FOLDER + '/'), folder + '/');
+  if (folder !== Fanova.DEFAULT_FOLDER && filename.startsWith(Fanova.DEFAULT_FOLDER + '/')) {
+    filename = folder + filename.slice(Fanova.DEFAULT_FOLDER.length);
   }
   return new Promise((resolve) => {
     chrome.runtime.sendMessage({ type: 'DOWNLOAD_LIST', filename, content: txt }, (resp) => {
@@ -545,7 +564,7 @@ Fanova.copyLibraryLinks = async function () {
     Fanova.notify('Copied ' + entries.length + ' official links', false);
     Fanova.setCollectStatus('Copied ' + entries.length + ' links to clipboard');
   } catch (err) {
-    console.error('[Fanova Downloader] copy links failed', err);
+    Fanova.reportError('[Fanova Downloader] copy links failed', err);
     Fanova.notify('Copy failed', true);
   }
 }
@@ -567,7 +586,7 @@ Fanova.downloadLibraryList = async function () {
       Fanova.notify(result.error || 'Link list save failed', true);
     }
   } catch (err) {
-    console.error('[Fanova Downloader] save link list failed', err);
+    Fanova.reportError('[Fanova Downloader] save link list failed', err);
     Fanova.notify('Link list save failed', true);
   }
 }

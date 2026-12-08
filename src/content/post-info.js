@@ -14,7 +14,7 @@ Fanova.enhancePostInfoButtons = function () {
       Fanova.addPostInfoBadge(el, found);
     }
   } catch (err) {
-    console.warn('[Fanova Downloader] post info button sweep failed', err);
+    Fanova.report('[Fanova Downloader] post info button sweep failed', err);
   }
 }
 
@@ -110,7 +110,7 @@ Fanova.addPostInfoBadge = function (anchor, found) {
     });
     anchor.appendChild(btn);
   } catch (err) {
-    console.warn('[Fanova Downloader] post info badge failed', err);
+    Fanova.report('[Fanova Downloader] post info badge failed', err);
   }
 }
 
@@ -189,7 +189,7 @@ Fanova.buildPostModalUi = function () {
     Fanova.postBackdrop.appendChild(panel);
     (document.documentElement || document.body).appendChild(Fanova.postBackdrop);
   } catch (err) {
-    console.warn('[Fanova Downloader] post modal build failed', err);
+    Fanova.report('[Fanova Downloader] post modal build failed', err);
   }
 }
 
@@ -217,7 +217,7 @@ Fanova.openPostModalForButton = function (btn) {
     Fanova.renderPostModal();
     if (Fanova.postBackdrop) Fanova.postBackdrop.style.display = 'flex';
   } catch (err) {
-    console.warn('[Fanova Downloader] open post modal failed', err);
+    Fanova.report('[Fanova Downloader] open post modal failed', err);
   }
 }
 
@@ -234,7 +234,7 @@ Fanova.refreshOpenPostModal = function () {
     postModalContext = { btn, post: ctx.post, ms: ctx.ms, src: ctx.src };
     Fanova.renderPostModal();
   } catch (err) {
-    console.warn('[Fanova Downloader] post modal refresh failed', err);
+    Fanova.report('[Fanova Downloader] post modal refresh failed', err);
   }
 }
 

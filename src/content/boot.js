@@ -20,7 +20,7 @@ Fanova.init = function () {
     document.addEventListener('keydown', Fanova.onKey);
     console.log('[Fanova Downloader] active');
   } catch (err) {
-    console.error('[Fanova Downloader] init failed:', err);
+    Fanova.reportError('[Fanova Downloader] init failed:', err);
   }
 }
 
@@ -31,7 +31,7 @@ Fanova.injectHook = function () {
     s.onload = () => s.remove();
     (document.documentElement || document.head).appendChild(s);
   } catch (err) {
-    console.error('[Fanova Downloader] failed to inject page hook', err);
+    Fanova.reportError('[Fanova Downloader] failed to inject page hook', err);
   }
 }
 

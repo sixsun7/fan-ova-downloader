@@ -76,6 +76,11 @@ for (const name of ['init', 'downloadMedia', 'startCollectLibrary', 'ingestLibra
 }
 const filename = context.Fanova.buildFilename('https://ik.imagekit.io/fanova/production/users/x/file.mp4', true, null);
 if (typeof filename !== 'string' || !filename.startsWith('Fanova/')) fail('video filename was not built: ' + filename);
+if (context.Fanova.isLibraryCandidate('https://abc.supabase.co/rest/v1/posts?select=*', null)) fail('postgrest url was accepted as a file');
+if (context.Fanova.isLibraryCandidate('https://fanova.com/creator', null)) fail('profile page was accepted as a file');
+if (!context.Fanova.isLibraryCandidate('https://ik.imagekit.io/fanova/production/users/abc/file.jpg', 'abc')) fail('imagekit file was rejected');
+if (!context.Fanova.isLibraryCandidate('https://abc.supabase.co/storage/v1/object/public/bucket/users/abc/file.jpg', 'abc')) fail('storage file was rejected');
+if (context.Fanova.formatBadgeTimestamp(null) !== '') fail('null stamp rendered a date');
 for (const gone of ['acceptProfile', 'renderProfile', 'buildProfileUi', 'ensureProfile']) {
   if (context.Fanova[gone]) fail('profile UI still exported: ' + gone);
 }
@@ -87,6 +92,12 @@ for (const file of scanRoots) {
   for (const pattern of banned) {
     if (pattern.test(text)) fail(file + ' matches ' + pattern);
   }
+}
+
+for (const file of jsFiles) {
+  const text = fs.readFileSync(path.join(root, file), 'utf8');
+  if (/console\.error\(/.test(text)) fail(file + ' calls console.error');
+  if (/console\.warn\(/.test(text)) fail(file + ' calls console.warn');
 }
 
 if (failed) {

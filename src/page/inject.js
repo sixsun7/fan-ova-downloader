@@ -6,6 +6,17 @@
   const found = new Set();
   let lastPerfIndex = 0;
 
+  // chrome://extensions Errors records console.warn and console.error.
+  // console.log of one string stays in this tab's console.
+  function report(message, err) {
+    let text = 'WARN ' + String(message || '');
+    if (err != null && err !== '') {
+      const detail = typeof err === 'string' ? err : (err.stack || err.message || String(err));
+      text += '\n' + detail;
+    }
+    console.log(text);
+  }
+
   function isFanovaApiHost(hostname) {
     return hostname === 'fanova.com'
       || hostname.endsWith('.fanova.com')
@@ -170,7 +181,7 @@
           else if (post.metadata && typeof post.metadata.showPaidContent === 'boolean') showPaid = post.metadata.showPaidContent;
           else if (typeof post.showPaidContent === 'boolean') showPaid = post.showPaidContent;
         } catch (err) {
-          console.warn('[Fanova Downloader] failed to read showPaidContent', err);
+          report('[Fanova Downloader] failed to read showPaidContent', err);
           showPaid = null;
         }
         let userId = null;
@@ -236,7 +247,7 @@
         posts
       }, location.origin);
     } catch (err) {
-      console.warn('[Fanova Downloader] feed postMessage failed', err);
+      report('[Fanova Downloader] feed postMessage failed', err);
     }
   }
 
@@ -258,7 +269,7 @@
       // (fanova.com); '*' would leak URLs to unexpected frames.
       window.postMessage({ __FANOVA_MEDIA__: true, url, meta: meta || null }, location.origin);
     } catch (err) {
-      console.warn('[Fanova Downloader] postMessage failed', err);
+      report('[Fanova Downloader] postMessage failed', err);
     }
   }
 
@@ -371,7 +382,7 @@
         emitCommentStamp(key, stamp);
       }
     } catch (err) {
-      console.warn('[Fanova Downloader] comment stamp scan failed', err);
+      report('[Fanova Downloader] comment stamp scan failed', err);
     }
   }
 
@@ -403,7 +414,7 @@
     try {
       window.postMessage({ __FANOVA_POST_DATE__: true, stem, ms }, location.origin);
     } catch (err) {
-      console.warn('[Fanova Downloader] post date postMessage failed', err);
+      report('[Fanova Downloader] post date postMessage failed', err);
     }
   }
 
@@ -455,7 +466,7 @@
       if (!stems.length) return;
       for (const stem of stems) emitPostStamp(stem, ms);
     } catch (err) {
-      console.warn('[Fanova Downloader] post stamp scan failed', err);
+      report('[Fanova Downloader] post stamp scan failed', err);
     }
   }
 
@@ -463,7 +474,15 @@
     if (!obj || typeof obj !== 'object') return;
     const stack = [obj];
     const visited = new WeakSet();
+    // A feed page is a few hundred objects. Past this, keep walking only
+    // stalls the page. The rest of that payload is left unscanned.
+    let steps = 0;
     while (stack.length) {
+      steps += 1;
+      if (steps > 12000) {
+        report('[Fanova Downloader] JSON scan stopped at 12000 objects');
+        break;
+      }
       const cur = stack.pop();
       if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
       visited.add(cur);
@@ -515,8 +534,54 @@
       }
       if (kept.apikey || kept.authorization) fanovaAuthHeaders = kept;
     } catch (err) {
-      console.warn('[Fanova Downloader] failed to read request headers', err);
+      report('[Fanova Downloader] failed to read request headers', err);
     }
+  }
+
+  // Empty bodies, HTML, and non-object JSON (null, true, "ok") are normal.
+  // Response.json() throws on them, and console.warn of that SyntaxError is
+  // what Chrome lists under chrome://extensions Errors. Only a body that
+  // claims to be JSON and actually breaks the parser is worth a warning,
+  // and the warning stays a string so the SyntaxError itself is not filed.
+  function readJsonText(text) {
+    if (typeof text !== 'string') return { kind: 'empty', data: null };
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    let i = 0;
+    while (i < text.length && text.charCodeAt(i) <= 32) i += 1;
+    if (i >= text.length) return { kind: 'empty', data: null };
+    const first = text.charAt(i);
+    if (first !== '{' && first !== '[') return { kind: 'skip', data: null };
+    try {
+      const data = JSON.parse(text);
+      if (!data || typeof data !== 'object') return { kind: 'skip', data: null };
+      return { kind: 'value', data };
+    } catch {
+      return { kind: 'broken', data: null };
+    }
+  }
+
+  // A missing content-type is guessed as JSON. A multi-megabyte body with
+  // that guess is a video or a download, not a post list. Declared JSON is
+  // always read: a real feed can be large and is what we came for.
+  const GUESSED_BODY_MAX_BYTES = 2 * 1024 * 1024;
+
+  function guessedBodyTooLarge(headers, contentType) {
+    if (!headers || (contentType && contentType.includes('json'))) return false;
+    const raw = headers.get('content-length');
+    if (!raw) return false;
+    const size = parseInt(raw, 10);
+    return size > GUESSED_BODY_MAX_BYTES;
+  }
+
+  function absorbJson(requestUrl, method, text, expectJson) {
+    const parsed = readJsonText(text);
+    if (parsed.kind === 'broken' && expectJson) {
+      report('[Fanova Downloader] JSON body did not parse', String(requestUrl || '').slice(0, 160));
+      return;
+    }
+    if (parsed.kind !== 'value') return;
+    scanJson(parsed.data);
+    emitFeed(requestUrl, method, parsed.data);
   }
 
   const origFetch = window.fetch;
@@ -542,45 +607,36 @@
     try {
       if (requestUrl) broadcast(requestUrl);
     } catch (err) {
-      console.warn('[Fanova Downloader] fetch URL capture failed', err);
+      report('[Fanova Downloader] fetch URL capture failed', err);
     }
     const res = await origFetch.apply(this, args);
     try {
       const clone = res.clone();
       const ct = clone.headers.get('content-type') || '';
-      if (ct.includes('json')) {
-        clone.json().then((data) => {
-          scanJson(data);
-          emitFeed(requestUrl, method, data);
-        }).catch((err) => { console.warn('[Fanova Downloader] response body was not JSON', err); });
-      } else if (!/image|video|audio|octet-stream|pdf|zip|font|text|html|xml|css|javascript/i.test(ct)) {
-        // Unknown or missing content-type: try JSON once so comment payloads
-        // without a JSON header are still captured. Binary is excluded above
-        // and text/* keeps its own single-consumer branch below.
-        clone.json().then((data) => {
-          if (data && typeof data === 'object') {
-            scanJson(data);
-            emitFeed(requestUrl, method, data);
-          }
-        }).catch((err) => { console.warn('[Fanova Downloader] response body was not JSON', err); });
-      }
-      if (ct.includes('text')) {
-        clone.text().then(t => {
-          let parsed = null;
-          try { parsed = JSON.parse(t); } catch { parsed = null; }
-          if (parsed) {
-            scanJson(parsed);
-            emitFeed(requestUrl, method, parsed);
-          }
+      const knownNonJson = /image|video|audio|octet-stream|pdf|zip|font|text|html|xml|css|javascript/i.test(ct);
+      // Missing content-type still gets one JSON attempt so comment payloads
+      // without a JSON header are captured. Known binary types are left
+      // alone. text/* is scanned for JSON and for media URLs.
+      const wantsJson = ct.includes('json') || !knownNonJson;
+      const wantsText = ct.includes('text');
+      if ((wantsJson || wantsText) && !guessedBodyTooLarge(clone.headers, ct)) {
+        clone.text().then((t) => {
+          absorbJson(requestUrl, method, t, ct.includes('json'));
+          if (!wantsText || typeof t !== 'string' || !t) return;
           const re = /https?:\/\/[^"'\s<>]+\.(?:mp4|m3u8|mpd|jpg|jpeg|png|webp|mov|webm)[^"'\s<>]*/gi;
           let m;
           while ((m = re.exec(t)) !== null) broadcast(m[0]);
           const re2 = /https?:\/\/[^"'\s<>]*imagekit\.io[^"'\s<>]*/gi;
           while ((m = re2.exec(t)) !== null) broadcast(m[0]);
-        }).catch((err) => { console.warn('[Fanova Downloader] response body was not JSON', err); });
+        }).catch(() => {
+          // Opaque or already-consumed bodies are normal. A declared JSON
+          // body that cannot be read is not.
+          if (!ct.includes('json')) return;
+          report('[Fanova Downloader] JSON body could not be read', String(requestUrl || '').slice(0, 160));
+        });
       }
     } catch (err) {
-      console.warn('[Fanova Downloader] fetch body scan failed', err);
+      report('[Fanova Downloader] fetch body scan failed', err);
     }
     return res;
   };
@@ -596,21 +652,36 @@
     this.addEventListener('load', function () {
       try {
         const ct = this.getResponseHeader('content-type') || '';
-        if (ct.includes('json')) {
-          try {
-            const data = JSON.parse(this.responseText);
-            scanJson(data);
-            emitFeed(this._fanova_url, this._fanova_method, data);
-          } catch { /* not JSON */ }
+        const responseType = this.responseType || '';
+        // responseText throws unless responseType is '' or 'text'. A json
+        // responseType already parsed the body onto this.response.
+        if (this.status === 204 || this.status === 205) {
+          /* no body */
+        } else if (responseType === 'json') {
+          if (this.response && typeof this.response === 'object') {
+            scanJson(this.response);
+            emitFeed(this._fanova_url, this._fanova_method, this.response);
+          } else if (ct.includes('json')) {
+            report('[Fanova Downloader] XHR JSON body did not parse', String(this._fanova_url || '').slice(0, 160));
+          }
+        } else if ((!responseType || responseType === 'text') && ct.includes('json')) {
+          const text = typeof this.responseText === 'string' ? this.responseText : '';
+          const parsed = readJsonText(text);
+          if (parsed.kind === 'value') {
+            scanJson(parsed.data);
+            emitFeed(this._fanova_url, this._fanova_method, parsed.data);
+          } else if (parsed.kind === 'broken') {
+            report('[Fanova Downloader] XHR JSON body did not parse', String(this._fanova_url || '').slice(0, 160));
+          }
         }
       } catch (err) {
-        console.warn('[Fanova Downloader] XHR body scan failed', err);
+        report('[Fanova Downloader] XHR body scan failed', err);
       }
       try { broadcast(this._fanova_url); } catch (err) {
-        console.warn('[Fanova Downloader] XHR URL capture failed', err);
+        report('[Fanova Downloader] XHR URL capture failed', err);
       }
       try { broadcast(this.responseURL); } catch (err) {
-        console.warn('[Fanova Downloader] XHR responseURL capture failed', err);
+        report('[Fanova Downloader] XHR responseURL capture failed', err);
       }
     });
     return origSend.apply(this, args);
@@ -624,7 +695,7 @@
       }
       lastPerfIndex = entries.length;
     } catch (err) {
-      console.warn('[Fanova Downloader] performance scan failed', err);
+      report('[Fanova Downloader] performance scan failed', err);
     }
   }, 1500);
 
@@ -654,7 +725,7 @@
       return;
     }
     if (!fanovaAuthHeaders) {
-      console.warn('[Fanova Downloader] collect GET has no captured auth headers');
+      report('[Fanova Downloader] collect GET has no captured auth headers');
     }
     origFetch.call(window, parsed.toString(), {
       method: 'GET',
@@ -664,19 +735,20 @@
       .then(async (res) => {
         try {
           const ct = res.headers.get('content-type') || '';
-          if (ct.includes('json')) {
-            const data = await res.json();
-            scanJson(data);
-            emitFeed(parsed.toString(), 'GET', data);
+          const knownNonJson = /image|video|audio|octet-stream|pdf|zip|font|text|html|xml|css|javascript/i.test(ct);
+          // Same rule as the page fetch hook: a missing content-type can
+          // still be the next page of posts. Declared binary is left alone.
+          if ((ct.includes('json') || !knownNonJson) && !guessedBodyTooLarge(res.headers, ct)) {
+            absorbJson(parsed.toString(), 'GET', await res.text(), ct.includes('json'));
           }
         } catch (err) {
-          console.warn('[Fanova Downloader] collect fetch parse failed', err);
+          report('[Fanova Downloader] collect fetch parse failed', err);
         }
         window.postMessage({ __FANOVA_COLLECT_FETCH_DONE__: true, requestId, ok: res.ok, status: res.status }, location.origin);
       })
       .catch((err) => {
-        console.warn('[Fanova Downloader] collect fetch failed', err);
-        fail(String(err && err.message ? err.message : err));
+        report('[Fanova Downloader] collect fetch failed', err);
+        fail(String(err));
       });
   });
 
@@ -688,7 +760,7 @@
     try {
       window.postMessage({ __FANOVA_NAV__: true }, location.origin);
     } catch (err) {
-      console.warn('[Fanova Downloader] nav postMessage failed', err);
+      report('[Fanova Downloader] nav postMessage failed', err);
     }
   }
   history.pushState = function (...args) {
